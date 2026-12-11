@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <ItemGroup>
+    <InternalsVisibleTo Include="AutomateX.IntegrationTests" />
+    <ProjectReference Include="../AutomateX.Common/AutomateX.Common.csproj" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />
+    <PackageReference Include="Azure.Messaging.ServiceBus" />
+    <PackageReference Include="Azure.Storage.Blobs" />
+    <PackageReference Include="Grpc.AspNetCore" />
+    <PackageReference Include="MailKit" />
+    <PackageReference Include="Microsoft.Extensions.Http.Resilience" />
+    <Protobuf Include="../Protos/workflow_snapshots.proto" GrpcServices="Client" Link="Protos/workflow_snapshots.proto" />
+  </ItemGroup>
+</Project>

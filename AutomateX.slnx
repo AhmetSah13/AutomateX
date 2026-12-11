@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/AutomateX.Common/AutomateX.Common.csproj" />
+    <Project Path="src/AutomateX.ExecutionService/AutomateX.ExecutionService.csproj" />
+    <Project Path="src/AutomateX.WorkflowService/AutomateX.WorkflowService.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/AutomateX.IntegrationTests/AutomateX.IntegrationTests.csproj" />
+    <Project Path="tests/AutomateX.Tests/AutomateX.Tests.csproj" />
+  </Folder>
+</Solution>

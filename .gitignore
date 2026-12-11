@@ -1,0 +1,18 @@
+bin/
+obj/
+TestResults/
+*.trx
+*.log
+.vs/
+.vscode/
+.idea/
+.claude/
+*.user
+
+# Secrets and local credentials (created by scripts/init-env.cs)
+.env
+.env.*
+.local/
+*.pfx
+*.pem
+*.key

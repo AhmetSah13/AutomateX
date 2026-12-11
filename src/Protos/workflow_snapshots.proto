@@ -1,0 +1,46 @@
+syntax = "proto3";
+
+option csharp_namespace = "AutomateX.Protos";
+
+package automatex.internal.v1;
+
+// Internal service-to-service contract. Not exposed on the public port.
+service WorkflowSnapshots {
+  // Returns the workflow definition as it was when the execution request was accepted.
+  rpc GetExecutionSnapshot (GetExecutionSnapshotRequest) returns (ExecutionSnapshot);
+
+  // Tells the Workflow Service the execution is durably recorded, so it stops republishing the request.
+  rpc ConfirmAccepted (ConfirmAcceptedRequest) returns (ConfirmAcceptedReply);
+}
+
+message GetExecutionSnapshotRequest {
+  string execution_id = 1;
+}
+
+message ExecutionSnapshot {
+  string execution_id = 1;
+  string workflow_id = 2;
+  string workflow_name = 3;
+  string trigger_type = 4;
+  string trigger_payload_json = 5;
+  repeated SnapshotStep steps = 6;
+}
+
+message SnapshotStep {
+  string name = 1;
+  string action_type = 2;
+  map<string, string> configuration = 3;
+  StepCondition condition = 4;
+}
+
+message StepCondition {
+  string field = 1;
+  string operator = 2;
+  optional string value = 3;
+}
+
+message ConfirmAcceptedRequest {
+  string execution_id = 1;
+}
+
+message ConfirmAcceptedReply {}

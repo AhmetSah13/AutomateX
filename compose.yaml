@@ -1,0 +1,191 @@
+name: automatex
+
+x-service: &service
+  restart: unless-stopped
+  stop_grace_period: 20s
+  mem_limit: 512m
+  networks: [default, messaging]
+  depends_on:
+    db-init:
+      condition: service_completed_successfully
+  healthcheck:
+    # The ASP.NET image ships without curl, so probe through bash's /dev/tcp.
+    test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q '200 OK' <&3"]
+    interval: 10s
+    timeout: 5s
+    retries: 6
+    start_period: 30s
+
+x-service-env: &service-env
+  ASPNETCORE_ENVIRONMENT: Development
+  Database__MigrateOnStartup: "true"
+  Jwt__SigningKey: ${JWT_SIGNING_KEY:?run scripts/init-env.cs}
+  # SAS_KEY_VALUE is the emulator's fixed, documented placeholder, not a secret.
+  ServiceBus__ConnectionString: Endpoint=sb://servicebus;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true;
+
+services:
+  # --- Infrastructure ---
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2025-CU9-GDR1-ubuntu-24.04
+    restart: unless-stopped
+    mem_limit: 2g
+    environment:
+      ACCEPT_EULA: ${MSSQL_ACCEPT_EULA:?set MSSQL_ACCEPT_EULA=Y in .env to accept the SQL Server EULA}
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?run scripts/init-env.cs}
+      MSSQL_MEMORY_LIMIT_MB: 1536
+    ports:
+      - "127.0.0.1:14333:1433"
+    volumes:
+      - sqldata:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "SQLCMDPASSWORD=$$MSSQL_SA_PASSWORD /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b -Q 'SELECT 1' >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  db-init:
+    image: mcr.microsoft.com/mssql/server:2025-CU9-GDR1-ubuntu-24.04
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+    environment:
+      SQLCMDPASSWORD: ${MSSQL_SA_PASSWORD}
+      WORKFLOW_DB_PASSWORD: ${WORKFLOW_DB_PASSWORD:?run scripts/init-env.cs}
+      EXECUTION_DB_PASSWORD: ${EXECUTION_DB_PASSWORD:?run scripts/init-env.cs}
+    volumes:
+      - ./docker/sql/init.sql:/init.sql:ro
+    entrypoint: ["/opt/mssql-tools18/bin/sqlcmd", "-S", "sqlserver", "-U", "sa", "-C", "-b", "-i", "/init.sql"]
+
+  # The emulator's metadata store. A separate server on purpose: the emulator needs sa access,
+  # which must not extend to the application databases.
+  servicebus-sql:
+    image: mcr.microsoft.com/mssql/server:2025-CU9-GDR1-ubuntu-24.04
+    restart: unless-stopped
+    mem_limit: 2g
+    env_file: .local/servicebus.env
+    environment:
+      MSSQL_PID: Developer
+      MSSQL_MEMORY_LIMIT_MB: 1024
+    volumes:
+      - servicebus-sqldata:/var/opt/mssql
+    networks: [servicebus]
+    healthcheck:
+      test: ["CMD-SHELL", "SQLCMDPASSWORD=$$MSSQL_SA_PASSWORD /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b -Q 'SELECT 1' >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  # Distroless image: no shell for a container health check. Probe http://localhost:5300/health instead.
+  servicebus:
+    image: mcr.microsoft.com/azure-messaging/servicebus-emulator:2.0.1
+    restart: unless-stopped
+    mem_limit: 1g
+    env_file: .local/servicebus.env
+    environment:
+      SQL_SERVER: servicebus-sql
+      SQL_WAIT_INTERVAL: 5
+      EMULATOR_HTTP_PORT: 5300
+    depends_on:
+      servicebus-sql:
+        condition: service_healthy
+    volumes:
+      - ./docker/servicebus/config.json:/ServiceBus_Emulator/ConfigFiles/Config.json:ro
+    networks: [servicebus, messaging]
+    ports:
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:5300:5300"
+
+  azurite:
+    image: mcr.microsoft.com/azure-storage/azurite:3.38.0
+    restart: unless-stopped
+    mem_limit: 256m
+    command: azurite-blob --blobHost 0.0.0.0 --location /data --skipApiVersionCheck
+    volumes:
+      - azurite-data:/data
+    ports:
+      - "127.0.0.1:10000:10000"
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "10000"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+
+  mailpit:
+    image: axllent/mailpit:v1.34.1
+    restart: unless-stopped
+    mem_limit: 128m
+    ports:
+      - "127.0.0.1:8025:8025"
+
+  mock-http:
+    image: python:3.14.1-alpine
+    restart: unless-stopped
+    mem_limit: 128m
+    user: "65534:65534"
+    init: true
+    command: ["python", "-u", "/server.py"]
+    volumes:
+      - ./docker/mock-http/server.py:/server.py:ro
+    ports:
+      - "127.0.0.1:8090:8080"
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "8080"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+
+  # --- Application ---
+  workflow-service:
+    <<: *service
+    build:
+      context: .
+      dockerfile: src/AutomateX.WorkflowService/Dockerfile
+    environment:
+      <<: *service-env
+      ConnectionStrings__Database: Server=sqlserver;Database=AutomateX_Workflows;User Id=workflow_service;Password=${WORKFLOW_DB_PASSWORD};TrustServerCertificate=True
+      # gRPC without TLS needs its own HTTP/2-only port; 8081 is not published to the host.
+      Kestrel__Endpoints__Public__Url: http://+:8080
+      Kestrel__Endpoints__Public__Protocols: Http1
+      Kestrel__Endpoints__Internal__Url: http://+:8081
+      Kestrel__Endpoints__Internal__Protocols: Http2
+      InternalApi__Port: 8081
+      DevAuth__Users__0__Username: admin
+      DevAuth__Users__0__Role: Admin
+      DevAuth__Users__0__PasswordHash: ${DEV_ADMIN_PASSWORD_HASH}
+      DevAuth__Users__1__Username: operator
+      DevAuth__Users__1__Role: Operator
+      DevAuth__Users__1__PasswordHash: ${DEV_OPERATOR_PASSWORD_HASH}
+    ports:
+      - "127.0.0.1:5101:8080"
+
+  execution-service:
+    <<: *service
+    build:
+      context: .
+      dockerfile: src/AutomateX.ExecutionService/Dockerfile
+    environment:
+      <<: *service-env
+      ConnectionStrings__Database: Server=sqlserver;Database=AutomateX_Executions;User Id=execution_service;Password=${EXECUTION_DB_PASSWORD};TrustServerCertificate=True
+      WorkflowService__InternalUrl: http://workflow-service:8081
+      # Azurite's fixed, publicly documented development account.
+      BlobStorage__ConnectionString: DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://azurite:10000/devstoreaccount1;
+      Smtp__Host: mailpit
+      Smtp__Port: 1025
+      Smtp__Security: None # Mailpit has no TLS
+      # Honoured only in the Development environment; see DestinationPolicy.
+      HttpAction__DevelopmentPrivateHosts__0: mock-http:8080
+    ports:
+      - "127.0.0.1:5102:8080"
+
+networks:
+  # Together these keep the emulator and its SQL Server unable to reach the application's SQL Server.
+  messaging:
+  servicebus:
+
+volumes:
+  sqldata:
+  servicebus-sqldata:
+  azurite-data:

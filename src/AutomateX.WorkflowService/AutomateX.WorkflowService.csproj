@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <ItemGroup>
+    <InternalsVisibleTo Include="AutomateX.IntegrationTests" />
+    <ProjectReference Include="../AutomateX.Common/AutomateX.Common.csproj" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />
+    <PackageReference Include="Azure.Messaging.ServiceBus" />
+    <PackageReference Include="Grpc.AspNetCore" />
+    <PackageReference Include="Quartz" />
+    <Protobuf Include="../Protos/workflow_snapshots.proto" GrpcServices="Server" Link="Protos/workflow_snapshots.proto" />
+  </ItemGroup>
+</Project>

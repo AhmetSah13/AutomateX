@@ -1,0 +1,8 @@
+**/bin
+**/obj
+.env
+.local
+.git
+.vs
+.vscode
+tests

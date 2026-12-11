@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
+    <PackageReference Include="xunit.v3" />
+    <ProjectReference Include="../../src/AutomateX.ExecutionService/AutomateX.ExecutionService.csproj" />
+    <ProjectReference Include="../../src/AutomateX.WorkflowService/AutomateX.WorkflowService.csproj" />
+  </ItemGroup>
+</Project>
